@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>1080x1920 Bilingual Signage</title>
+    <style>
+        :root { --main-blue: #003366; --bg-gray: #f8f9fa; }
+        body, html { margin: 0; padding: 0; width: 1080px; height: 1920px; font-family: "Microsoft JhengHei", Arial, sans-serif; overflow: hidden; background: #fff; }
+        
+        header { 
+            height: 180px; display: flex; justify-content: space-between; align-items: center; 
+            padding: 0 60px; border-bottom: 8px solid var(--main-blue); background: white;
+            position: relative; z-index: 10; 
+        }
+        .logo img { height: 70px; width: auto; }
+        .clock-box { text-align: right; }
+        #time { font-size: 85px; font-weight: 900; color: var(--main-blue); line-height: 1; }
+        #date { font-size: 30px; color: #666; font-weight: bold; margin-bottom: 5px; }
+
+        .viewport { position: relative; height: 1740px; }
+        .section { display: none; width: 100%; height: 100%; }
+        .section.active { display: block; }
+
+        .title-area { padding: 50px 60px 30px; display: flex; justify-content: space-between; align-items: flex-end; }
+        .title .zh { font-size: 72px; font-weight: bold; color: var(--main-blue); display: block; }
+        .title .en { font-size: 38px; color: #555; }
+        .page-indicator { font-size: 32px; color: #bbb; font-weight: bold; }
+
+        .table-container { width: 980px; margin: 0 auto; }
+        table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        thead th { border-bottom: 5px solid var(--main-blue); padding: 25px 10px; text-align: left; }
+        .th-zh { font-size: 42px; color: #000; display: block; }
+        .th-en { font-size: 24px; color: #777; font-weight: normal; }
+        
+        tbody td { padding: 45px 15px; border-bottom: 1px solid #eee; vertical-align: top; height: 230px; }
+        .cell-zh { font-size: 48px; font-weight: bold; display: block; color: #222; margin-bottom: 12px; line-height: 1.2; }
+        .cell-en { font-size: 30px; display: block; color: #666; line-height: 1.2; }
+        
+        .venue-box { background: #e7f2ff; padding: 15px 20px; border-radius: 12px; display: inline-block; width: 92%; }
+        .venue-box .cell-zh { color: #0066cc; }
+
+        #poster-sec { 
+            position: fixed; top: 0; left: 0; 
+            width: 1080px; height: 1920px; 
+            z-index: 9999; background: #000; display: none;
+        }
+        #poster-sec.active { display: block; }
+        #poster-img { width: 1080px; height: 1920px; object-fit: fill; }
+
+        .no-data { text-align: center; padding: 400px 0; font-size: 56px; color: #ccc; line-height: 1.5; }
+
+        #fs-btn {
+            position: fixed; bottom: 20px; left: 20px; z-index: 10000;
+            padding: 15px 25px; background: rgba(0,0,0,0.3); color: white;
+            border: none; border-radius: 10px; font-size: 20px; cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+<button id="fs-btn">【 點擊進入全螢幕播放 】</button>
+
+<header id="main-header">
+    <div class="logo">
+        <img src="logo.png" onerror="this.src='https://via.placeholder.com/300x80?text=LOGO'">
+    </div>
+    <div class="clock-box">
+        <div id="date">--/--/--</div>
+        <div id="time">00:00</div>
+    </div>
+</header>
+
+<div class="viewport">
+    <div id="schedule-sec" class="section active">
+        <div class="title-area">
+            <div class="title">
+                <span class="zh">是日活動表</span>
+                <span class="en">Daily Schedule</span>
+            </div>
+            <div id="page-num" class="page-indicator">Page 1/1</div>
+        </div>
+        <div class="table-container">
+            <table>
+                <thead>
+                    <tr>
+                        <th width="22%"><span class="th-zh">時間</span><span class="th-en">Time</span></th>
+                        <th width="48%"><span class="th-zh">場地</span><span class="th-en">Venue</span></th>
+                        <th width="30%"><span class="th-zh">機構/活動</span><span class="th-en">Organizations/Events</span></th>
+                    </tr>
+                </thead>
+                <tbody id="data-list"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div id="poster-sec" class="section">
+        <img id="poster-img" src="">
+    </div>
+</div>
+
+<script>
+    const scheduleUrl = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQcXft1rOplV2fP2kvm81qdI3gJ4iLaRjX-SsnIwsxRALBwfDvfQtjk8_HWJEdDe0G83oTZHeiLcdwp/pub?gid=0&single=true&output=csv';
+    const posterUrl = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQcXft1rOplV2fP2kvm81qdI3gJ4iLaRjX-SsnIwsxRALBwfDvfQtjk8_HWJEdDe0G83oTZHeiLcdwp/pub?gid=6573573&single=true&output=csv';
+
+    let allTodayData = [];
+    let posterList = [];
+    let currentSchedulePage = 0;
+    let currentPosterIdx = 0;
+    const rowsPerPage = 5; 
+
+    // 全螢幕按鈕
+    document.getElementById('fs-btn').addEventListener('click', function() {
+        if (!document.fullscreenElement) {
+            document.documentElement.requestFullscreen().catch(err => {
+                alert(`無法進入全螢幕: ${err.message}`);
+            });
+            this.style.display = 'none'; 
+        }
+    });
+
+    // 解析 CSV，優化了避免過濾掉單欄資料的問題
+    function parseCSV(text) {
+        return text.split(/\r?\n/).map(line => {
+            let parts = [], curr = '', inQ = false;
+            for (let c of line) {
+                if (c === '"') inQ = !inQ;
+                else if (c === ',' && !inQ) { parts.push(curr.trim()); curr = ''; }
+                else curr += c;
+            }
+            parts.push(curr.trim());
+            return parts;
+        }).filter(r => r.join('').trim().length > 0); // 確保唔係完全空白行
+    }
+
+    function updateClock() {
+        const now = new Date();
+        document.getElementById('date').innerHTML = now.toLocaleDateString('zh-TW', {year:'numeric', month:'long', day:'numeric', weekday:'long'}) + " | " + now.toLocaleDateString('en-US', {month:'short', day:'numeric', weekday:'short'});
+        document.getElementById('time').innerText = now.toLocaleTimeString('zh-TW', {hour:'2-digit', minute:'2-digit', hour12: false});
+    }
+
+    async function fetchData() {
+        try {
+            const [pRes, sRes] = await Promise.all([
+                fetch(posterUrl + '&t=' + Date.now()),
+                fetch(scheduleUrl + '&t=' + Date.now())
+            ]);
+            
+            // --- 重點修改：讀取海報網址 (A欄) + 自訂秒數 (B欄) ---
+            const pText = await pRes.text();
+            const pRows = parseCSV(pText);
+            posterList = [];
+            for (let i = 1; i < pRows.length; i++) { // 由 1 開始，避開標題行
+                let row = pRows[i];
+                if (row[0] && row[0].length > 10) {
+                    let sec = parseInt(row[1]);
+                    // 如果 B 欄無填數字、或者填咗文字，預設當 15 秒處理
+                    let displayTime = (isNaN(sec) || sec <= 0) ? 15000 : sec * 1000;
+                    
+                    posterList.push({
+                        url: row[0],
+                        time: displayTime
+                    });
+                }
+            }
+
+            // 讀取活動表資料
+            const sText = await sRes.text();
+            const rows = parseCSV(sText);
+            const now = new Date();
+            const todayStr = `${String(now.getDate()).padStart(2,'0')}/${String(now.getMonth()+1).padStart(2,'0')}/${String(now.getFullYear()).slice(-2)}`;
+            allTodayData = rows.slice(1).filter(row => row[0] === todayStr);
+        } catch(e) { console.error("Data fetch error:", e); }
+    }
+
+    function renderTablePage(pageIdx) {
+        const tbody = document.getElementById('data-list');
+        tbody.innerHTML = '';
+        const start = pageIdx * rowsPerPage;
+        const pageData = allTodayData.slice(start, start + rowsPerPage);
+
+        if (allTodayData.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="3" class="no-data">今日暫無活動 <br> No activities scheduled</td></tr>`;
+            document.getElementById('page-num').innerText = "";
+            return;
+        }
+
+        pageData.forEach(row => {
+            tbody.innerHTML += `
+                <tr>
+                    <td><span class="cell-zh">${row[1]}</span></td>
+                    <td>
+                        <div class="venue-box">
+                            <span class="cell-zh">${row[3] || ''}</span>
+                            <span class="cell-en">${row[4] || ''}</span>
+                        </div>
+                    </td>
+                    <td>
+                        <span class="cell-zh">${row[5] || ''}</span>
+                        <span class="cell-en">${row[6] || ''}</span>
+                    </td>
+                </tr>`;
+        });
+
+        const totalPages = Math.ceil(allTodayData.length / rowsPerPage);
+        document.getElementById('page-num').innerText = `Page ${pageIdx + 1} / ${totalPages}`;
+    }
+
+    function mainLoop() {
+        const schSec = document.getElementById('schedule-sec');
+        const posSec = document.getElementById('poster-sec');
+        const totalPages = Math.ceil(allTodayData.length / rowsPerPage);
+
+        // 1. 播放活動表
+        if (currentSchedulePage < totalPages) {
+            schSec.classList.add('active');
+            posSec.classList.remove('active');
+            renderTablePage(currentSchedulePage);
+            currentSchedulePage++;
+            setTimeout(mainLoop, 12000); // 活動表固定每頁 12 秒
+        } 
+        // 2. 播放海報
+        else if (posterList.length > 0) {
+            schSec.classList.remove('active');
+            posSec.classList.add('active'); 
+            
+            // 獲取目前要播放嘅海報資料 (包含 url 同 time)
+            const currentPoster = posterList[currentPosterIdx];
+            document.getElementById('poster-img').src = currentPoster.url;
+            
+            currentPosterIdx++;
+            if (currentPosterIdx >= posterList.length) {
+                currentPosterIdx = 0;
+                currentSchedulePage = 0;
+            }
+            
+            // 使用試算表入面讀取到嘅特定時間嚟計時
+            setTimeout(mainLoop, currentPoster.time); 
+        } 
+        // 3. 咩都無就重啟
+        else {
+            currentSchedulePage = 0;
+            mainLoop();
+        }
+    }
+
+    updateClock();
+    setInterval(updateClock, 1000);
+    fetchData().then(() => mainLoop());
+    setInterval(fetchData, 600000); // 每 10 分鐘同步一次 Google Sheets
+</script>
+</body>
+</html>
